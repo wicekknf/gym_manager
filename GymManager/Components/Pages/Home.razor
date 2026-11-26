@@ -1,0 +1,371 @@
+@page "/"
+@inject GymService Gym
+@inject IJSRuntime JS
+
+<PageTitle>Grafik | Forma Studio</PageTitle>
+
+@if (snapshot is null)
+{
+    <div class="loading-state">Ładowanie grafiku…</div>
+}
+else
+{
+    <div class="page-heading">
+        <div>
+            <p class="eyebrow">STUDIO FITNESS · PANEL ZARZĄDZANIA</p>
+            <h1>Grafik zajęć</h1>
+            <p class="muted">Zaplanuj treningi i zadbaj o miejsce dla każdego.</p>
+        </div>
+        <button class="button button-primary" @onclick="OpenNewSession">＋ Dodaj zajęcia</button>
+    </div>
+
+    <div class="summary-grid">
+        <section class="summary-card">
+            <span class="summary-icon icon-lime">◷</span>
+            <div><p>Dzisiaj</p><strong>@TodayCount</strong><small>zajęć w grafiku</small></div>
+        </section>
+        <section class="summary-card">
+            <span class="summary-icon icon-purple">↗</span>
+            <div><p>Nadchodzące</p><strong>@UpcomingCount</strong><small>zajęć w tym tygodniu</small></div>
+        </section>
+        <section class="summary-card">
+            <span class="summary-icon icon-orange">◎</span>
+            <div><p>Zapisy</p><strong>@UpcomingBookings</strong><small>zarezerwowanych miejsc</small></div>
+        </section>
+        <section class="summary-card">
+            <span class="summary-icon icon-blue">⌂</span>
+            <div><p>Instruktorzy</p><strong>@snapshot.Instructors.Count</strong><small>aktywnych w studio</small></div>
+        </section>
+    </div>
+
+    <section class="schedule-panel">
+        <div class="section-heading">
+            <div>
+                <h2>Najbliższe zajęcia</h2>
+                <p class="muted">Wybierz klienta, aby zarządzać jego rezerwacją.</p>
+            </div>
+            <div class="schedule-controls">
+                <label class="sr-only" for="member-select">Klient demonstracyjny</label>
+                <select id="member-select" class="form-select member-select" @bind="selectedMemberId">
+                    @foreach (var member in snapshot.Members)
+                    {
+                        <option value="@member.Id">@member.Name</option>
+                    }
+                </select>
+                <label class="sr-only" for="date-select">Dzień zajęć</label>
+                <InputDate id="date-select" class="form-control date-select" @bind-Value="selectedDate" @bind-Value:after="ShowSelectedDate" Type="InputDateType.Date" />
+                <button class="button button-light" @onclick="ShowAllUpcoming">Cały tydzień</button>
+            </div>
+        </div>
+
+        @if (!string.IsNullOrWhiteSpace(message))
+        {
+            <div class="notice @(messageIsError ? "notice-error" : "notice-success")" role="status">@message</div>
+        }
+
+        @if (!FilteredSessions.Any())
+        {
+            <div class="empty-state">
+                <span>✳</span>
+                <h3>Brak zajęć w tym dniu</h3>
+                <p>Wybierz inną datę albo dodaj zajęcia do grafiku.</p>
+            </div>
+        }
+        else
+        {
+            <div class="class-list">
+                @foreach (var session in FilteredSessions)
+                {
+                    var bookedCount = session.Bookings.Count(booking => !booking.IsWaitlisted);
+                    var waitlistCount = session.Bookings.Count(booking => booking.IsWaitlisted);
+                    var selectedBooking = session.Bookings.FirstOrDefault(booking => booking.MemberId == selectedMemberId);
+                    var spotsLeft = Math.Max(0, session.Capacity - bookedCount);
+                    <article class="class-card">
+                        <div class="class-time">
+                            <strong>@session.StartsAt.ToString("HH:mm")</strong>
+                            <span>@session.DurationMinutes min</span>
+                        </div>
+                        <div class="class-main">
+                            <div class="class-title-row">
+                                <h3>@session.Name</h3>
+                                <span class="class-date">@session.StartsAt.ToString("dddd, d MMMM", plCulture)</span>
+                            </div>
+                            <div class="class-meta">
+                                <span>◉ @session.Instructor?.Name</span>
+                                <span>⌂ @session.Room</span>
+                            </div>
+                            <div class="booking-list">
+                                <span class="attendee-count">@bookedCount / @session.Capacity miejsc</span>
+                                @if (waitlistCount > 0)
+                                {
+                                    <span class="waitlist-count">@waitlistCount na liście oczekujących</span>
+                                }
+                                @foreach (var booking in session.Bookings.OrderBy(booking => booking.IsWaitlisted).ThenBy(booking => booking.CreatedAt))
+                                {
+                                    <span class="attendee-chip @(booking.IsWaitlisted ? "is-waitlisted" : "")">
+                                        @booking.Member?.Name@(booking.IsWaitlisted ? " · oczekuje" : "")
+                                    </span>
+                                }
+                            </div>
+                        </div>
+                        <div class="class-actions">
+                            <div class="spots-indicator @(spotsLeft == 0 ? "full" : "")">
+                                @(spotsLeft == 0 ? "Komplet" : $"Wolne: {spotsLeft}")
+                            </div>
+                            @if (selectedBooking is not null)
+                            {
+                                <button class="button button-outline" @onclick="() => CancelBookingAsync(selectedBooking.Id)">
+                                    @(selectedBooking.IsWaitlisted ? "Opuść listę" : "Anuluj zapis")
+                                </button>
+                            }
+                            else
+                            {
+                                <button class="button @(spotsLeft == 0 ? "button-light" : "button-dark")"
+                                        disabled="@(selectedMemberId == 0 || session.StartsAt <= DateTime.Now)"
+                                        @onclick="() => BookAsync(session.Id)">
+                                    @(spotsLeft == 0 ? "Dołącz do listy" : "Zapisz klienta")
+                                </button>
+                            }
+                            <div class="card-tools">
+                                <button class="text-button" @onclick="() => OpenEditSession(session)">Edytuj</button>
+                                <button class="text-button text-danger" @onclick="() => DeleteSessionAsync(session.Id)">Usuń</button>
+                            </div>
+                        </div>
+                    </article>
+                }
+            </div>
+        }
+    </section>
+}
+
+@if (showSessionForm)
+{
+    <div class="modal-backdrop" role="presentation" @onclick="CloseSessionForm">
+        <section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="session-modal-title" @onclick:stopPropagation="true">
+            <div class="modal-heading">
+                <div>
+                    <p class="eyebrow">GRAFIK STUDIO</p>
+                    <h2 id="session-modal-title">@(sessionForm.Id == 0 ? "Nowe zajęcia" : "Edytuj zajęcia")</h2>
+                </div>
+                <button class="icon-button" aria-label="Zamknij" @onclick="CloseSessionForm">×</button>
+            </div>
+            @if (!string.IsNullOrWhiteSpace(formError))
+            {
+                <div class="notice notice-error">@formError</div>
+            }
+            <EditForm Model="sessionForm" OnValidSubmit="SaveSessionAsync">
+                <DataAnnotationsValidator />
+                <div class="form-grid">
+                    <label class="form-field form-wide">
+                        <span>Nazwa zajęć</span>
+                        <InputText @bind-Value="sessionForm.Name" placeholder="np. Joga poranna" />
+                        <ValidationMessage For="() => sessionForm.Name" />
+                    </label>
+                    <label class="form-field">
+                        <span>Data i godzina</span>
+                        <InputDate @bind-Value="sessionForm.StartsAt" Type="InputDateType.DateTimeLocal" />
+                        <ValidationMessage For="() => sessionForm.StartsAt" />
+                    </label>
+                    <label class="form-field">
+                        <span>Instruktor</span>
+                        <InputSelect @bind-Value="sessionForm.InstructorId">
+                            <option value="0">Wybierz instruktora</option>
+                            @foreach (var instructor in snapshot!.Instructors)
+                            {
+                                <option value="@instructor.Id">@instructor.Name</option>
+                            }
+                        </InputSelect>
+                    </label>
+                    <label class="form-field">
+                        <span>Czas trwania (min)</span>
+                        <InputNumber @bind-Value="sessionForm.DurationMinutes" min="15" max="240" />
+                        <ValidationMessage For="() => sessionForm.DurationMinutes" />
+                    </label>
+                    <label class="form-field">
+                        <span>Limit miejsc</span>
+                        <InputNumber @bind-Value="sessionForm.Capacity" min="1" max="100" />
+                        <ValidationMessage For="() => sessionForm.Capacity" />
+                    </label>
+                    <label class="form-field form-wide">
+                        <span>Sala</span>
+                        <InputText @bind-Value="sessionForm.Room" placeholder="np. Studio A" />
+                        <ValidationMessage For="() => sessionForm.Room" />
+                    </label>
+                </div>
+                <div class="modal-actions">
+                    <button type="button" class="button button-light" @onclick="CloseSessionForm">Anuluj</button>
+                    <button type="submit" class="button button-primary" disabled="@(snapshot!.Instructors.Count == 0)">Zapisz zajęcia</button>
+                </div>
+                @if (snapshot!.Instructors.Count == 0)
+                {
+                    <p class="form-hint">Najpierw dodaj instruktora w sekcji Instruktorzy.</p>
+                }
+            </EditForm>
+        </section>
+    </div>
+}
+
+@code {
+    private static readonly System.Globalization.CultureInfo plCulture = System.Globalization.CultureInfo.GetCultureInfo("pl-PL");
+    private GymSnapshot? snapshot;
+    private SessionInput sessionForm = new();
+    private DateTime selectedDate = DateTime.Today;
+    private int selectedMemberId;
+    private bool showSessionForm;
+    private bool showWeek = true;
+    private string? message;
+    private string? formError;
+    private bool messageIsError;
+
+    private int TodayCount => snapshot?.Sessions.Count(session => session.StartsAt.Date == DateTime.Today && session.StartsAt > DateTime.Now) ?? 0;
+    private int UpcomingCount => snapshot?.Sessions.Count(session => session.StartsAt >= DateTime.Now && session.StartsAt < DateTime.Today.AddDays(7)) ?? 0;
+    private int UpcomingBookings => snapshot?.Sessions
+        .Where(session => session.StartsAt >= DateTime.Now && session.StartsAt < DateTime.Today.AddDays(7))
+        .Sum(session => session.Bookings.Count(booking => !booking.IsWaitlisted)) ?? 0;
+    private IEnumerable<ClassSession> FilteredSessions => snapshot?.Sessions
+        .Where(session => session.StartsAt >= DateTime.Now && (showWeek
+            ? session.StartsAt < DateTime.Today.AddDays(7)
+            : session.StartsAt.Date == selectedDate.Date)) ?? [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        await RefreshAsync();
+    }
+
+    private async Task RefreshAsync()
+    {
+        snapshot = await Gym.GetSnapshotAsync();
+        if (selectedMemberId == 0 && snapshot.Members.Count > 0)
+        {
+            selectedMemberId = snapshot.Members[0].Id;
+        }
+    }
+
+    private void ShowAllUpcoming()
+    {
+        showWeek = true;
+        selectedDate = DateTime.Today;
+        message = null;
+    }
+
+    private void ShowSelectedDate() => showWeek = false;
+
+    private void OpenNewSession()
+    {
+        sessionForm = new SessionInput { StartsAt = DateTime.Now.AddDays(1).Date.AddHours(9) };
+        formError = null;
+        showSessionForm = true;
+    }
+
+    private void OpenEditSession(ClassSession session)
+    {
+        sessionForm = new SessionInput
+        {
+            Id = session.Id,
+            Name = session.Name,
+            StartsAt = session.StartsAt,
+            DurationMinutes = session.DurationMinutes,
+            Capacity = session.Capacity,
+            Room = session.Room,
+            InstructorId = session.InstructorId
+        };
+        formError = null;
+        showSessionForm = true;
+    }
+
+    private void CloseSessionForm()
+    {
+        showSessionForm = false;
+        formError = null;
+    }
+
+    private async Task SaveSessionAsync()
+    {
+        try
+        {
+            await Gym.SaveSessionAsync(sessionForm);
+            showSessionForm = false;
+            message = "Zajęcia zostały zapisane.";
+            messageIsError = false;
+            await RefreshAsync();
+        }
+        catch (InvalidOperationException exception)
+        {
+            formError = exception.Message;
+        }
+        catch (DbUpdateException)
+        {
+            formError = "Nie udało się zapisać zajęć. Sprawdź poprawność danych i spróbuj ponownie.";
+        }
+    }
+
+    private async Task DeleteSessionAsync(int id)
+    {
+        if (!await JS.InvokeAsync<bool>("confirm", "Usunąć te zajęcia i wszystkie powiązane zapisy?"))
+        {
+            return;
+        }
+
+        try
+        {
+            await Gym.DeleteSessionAsync(id);
+            message = "Zajęcia i powiązane zapisy zostały usunięte.";
+            messageIsError = false;
+            await RefreshAsync();
+        }
+        catch (InvalidOperationException exception)
+        {
+            ShowError(exception.Message);
+        }
+        catch (DbUpdateException)
+        {
+            ShowError("Nie udało się usunąć zajęć.");
+        }
+    }
+
+    private async Task BookAsync(int sessionId)
+    {
+        try
+        {
+            var waitlisted = await Gym.BookAsync(sessionId, selectedMemberId);
+            message = waitlisted
+                ? "Brak wolnych miejsc. Klient został dopisany do listy oczekujących."
+                : "Klient został zapisany na zajęcia.";
+            messageIsError = false;
+            await RefreshAsync();
+        }
+        catch (InvalidOperationException exception)
+        {
+            ShowError(exception.Message);
+        }
+        catch (DbUpdateException)
+        {
+            ShowError("Nie udało się zapisać klienta. Odśwież grafik i spróbuj ponownie.");
+        }
+    }
+
+    private async Task CancelBookingAsync(int bookingId)
+    {
+        try
+        {
+            await Gym.CancelBookingAsync(bookingId);
+            message = "Zapis został anulowany.";
+            messageIsError = false;
+            await RefreshAsync();
+        }
+        catch (InvalidOperationException exception)
+        {
+            ShowError(exception.Message);
+        }
+        catch (DbUpdateException)
+        {
+            ShowError("Nie udało się anulować zapisu.");
+        }
+    }
+
+    private void ShowError(string text)
+    {
+        message = text;
+        messageIsError = true;
+    }
+}

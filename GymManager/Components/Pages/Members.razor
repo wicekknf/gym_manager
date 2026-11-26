@@ -1,0 +1,152 @@
+@page "/klienci"
+@inject GymService Gym
+@inject IJSRuntime JS
+
+<PageTitle>Klienci | Forma Studio</PageTitle>
+
+<div class="page-heading">
+    <div>
+        <p class="eyebrow">SPOŁECZNOŚĆ STUDIO</p>
+        <h1>Klienci</h1>
+        <p class="muted">Zarządzaj danymi klientów i ich zapisami na zajęcia.</p>
+    </div>
+</div>
+
+@if (!string.IsNullOrWhiteSpace(message))
+{
+    <div class="notice @(isError ? "notice-error" : "notice-success")" role="status">@message</div>
+}
+
+<div class="management-grid">
+    <section class="content-panel">
+        <div class="section-heading">
+            <div><h2>Lista klientów</h2><p class="muted">@(snapshot?.Members.Count ?? 0) osób</p></div>
+        </div>
+        @if (snapshot is null)
+        {
+            <div class="loading-state">Ładowanie klientów…</div>
+        }
+        else if (snapshot.Members.Count == 0)
+        {
+            <div class="empty-state"><span>◎</span><h3>Dodaj pierwszego klienta</h3></div>
+        }
+        else
+        {
+            <div class="people-list">
+                @foreach (var member in snapshot.Members)
+                {
+                    var bookingCount = snapshot.Sessions.SelectMany(session => session.Bookings).Count(booking => booking.MemberId == member.Id);
+                    <article class="person-row">
+                        <div class="avatar avatar-lime">@Initials(member.Name)</div>
+                        <div class="person-info"><strong>@member.Name</strong><span>@member.Email</span></div>
+                        <span class="member-bookings">@bookingCount zapisów</span>
+                        <div class="row-actions">
+                            <button class="text-button" @onclick="() => Edit(member)">Edytuj</button>
+                            <button class="text-button text-danger" @onclick="() => DeleteAsync(member.Id)">Usuń</button>
+                        </div>
+                    </article>
+                }
+            </div>
+        }
+    </section>
+
+    <section class="content-panel form-panel">
+        <div class="section-heading">
+            <div><h2>@(form.Id == 0 ? "Nowy klient" : "Edytuj dane")</h2><p class="muted">Dodaj podstawowe dane klienta.</p></div>
+        </div>
+        <EditForm Model="form" OnValidSubmit="SaveAsync">
+            <DataAnnotationsValidator />
+            <label class="form-field">
+                <span>Imię i nazwisko</span>
+                <InputText @bind-Value="form.Name" placeholder="np. Kasia Zielińska" />
+                <ValidationMessage For="() => form.Name" />
+            </label>
+            <label class="form-field">
+                <span>Adres e-mail</span>
+                <InputText @bind-Value="form.SecondaryValue" type="email" placeholder="klient@example.com" />
+                <ValidationMessage For="() => form.SecondaryValue" />
+            </label>
+            <div class="form-actions">
+                @if (form.Id != 0)
+                {
+                    <button type="button" class="button button-light" @onclick="ResetForm">Anuluj edycję</button>
+                }
+                <button type="submit" class="button button-primary">@(form.Id == 0 ? "Dodaj klienta" : "Zapisz zmiany")</button>
+            </div>
+        </EditForm>
+        <p class="form-hint">Klienta z zapisami można usunąć dopiero po anulowaniu jego rezerwacji.</p>
+    </section>
+</div>
+
+@code {
+    private GymSnapshot? snapshot;
+    private PersonInput form = new();
+    private string? message;
+    private bool isError;
+
+    protected override async Task OnInitializedAsync() => await RefreshAsync();
+
+    private async Task RefreshAsync() => snapshot = await Gym.GetSnapshotAsync();
+
+    private void Edit(Member member)
+    {
+        form = new PersonInput { Id = member.Id, Name = member.Name, SecondaryValue = member.Email };
+        message = null;
+    }
+
+    private void ResetForm()
+    {
+        form = new PersonInput();
+        message = null;
+    }
+
+    private async Task SaveAsync()
+    {
+        try
+        {
+            await Gym.SaveMemberAsync(form);
+            form = new PersonInput();
+            message = "Dane klienta zostały zapisane.";
+            isError = false;
+            await RefreshAsync();
+        }
+        catch (InvalidOperationException exception)
+        {
+            message = exception.Message;
+            isError = true;
+        }
+        catch (DbUpdateException)
+        {
+            message = "Nie udało się zapisać klienta. Adres e-mail może być już używany.";
+            isError = true;
+        }
+    }
+
+    private async Task DeleteAsync(int id)
+    {
+        if (!await JS.InvokeAsync<bool>("confirm", "Usunąć tego klienta?"))
+        {
+            return;
+        }
+
+        try
+        {
+            await Gym.DeleteMemberAsync(id);
+            message = "Klient został usunięty.";
+            isError = false;
+            await RefreshAsync();
+        }
+        catch (InvalidOperationException exception)
+        {
+            message = exception.Message;
+            isError = true;
+        }
+        catch (DbUpdateException)
+        {
+            message = "Nie udało się usunąć klienta.";
+            isError = true;
+        }
+    }
+
+    private static string Initials(string name) => string.Join("", name.Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(2).Select(part => char.ToUpperInvariant(part[0])));
+}

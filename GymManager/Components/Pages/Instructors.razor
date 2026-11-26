@@ -1,0 +1,149 @@
+@page "/instruktorzy"
+@inject GymService Gym
+@inject IJSRuntime JS
+
+<PageTitle>Instruktorzy | Forma Studio</PageTitle>
+
+<div class="page-heading">
+    <div>
+        <p class="eyebrow">ZESPÓŁ STUDIO</p>
+        <h1>Instruktorzy</h1>
+        <p class="muted">Zarządzaj zespołem i specjalizacjami prowadzących.</p>
+    </div>
+</div>
+
+@if (!string.IsNullOrWhiteSpace(message))
+{
+    <div class="notice @(isError ? "notice-error" : "notice-success")" role="status">@message</div>
+}
+
+<div class="management-grid">
+    <section class="content-panel">
+        <div class="section-heading">
+            <div><h2>Zespół</h2><p class="muted">@(snapshot?.Instructors.Count ?? 0) instruktorów</p></div>
+        </div>
+        @if (snapshot is null)
+        {
+            <div class="loading-state">Ładowanie zespołu…</div>
+        }
+        else if (snapshot.Instructors.Count == 0)
+        {
+            <div class="empty-state"><span>✳</span><h3>Dodaj pierwszego instruktora</h3></div>
+        }
+        else
+        {
+            <div class="people-list">
+                @foreach (var instructor in snapshot.Instructors)
+                {
+                    <article class="person-row">
+                        <div class="avatar avatar-purple">@Initials(instructor.Name)</div>
+                        <div class="person-info"><strong>@instructor.Name</strong><span>@instructor.Specialty</span></div>
+                        <div class="row-actions">
+                            <button class="text-button" @onclick="() => Edit(instructor)">Edytuj</button>
+                            <button class="text-button text-danger" @onclick="() => DeleteAsync(instructor.Id)">Usuń</button>
+                        </div>
+                    </article>
+                }
+            </div>
+        }
+    </section>
+
+    <section class="content-panel form-panel">
+        <div class="section-heading">
+            <div><h2>@(form.Id == 0 ? "Nowy instruktor" : "Edytuj profil")</h2><p class="muted">Podstawowe informacje o prowadzącym.</p></div>
+        </div>
+        <EditForm Model="form" OnValidSubmit="SaveAsync">
+            <DataAnnotationsValidator />
+            <label class="form-field">
+                <span>Imię i nazwisko</span>
+                <InputText @bind-Value="form.Name" placeholder="np. Anna Kowalska" />
+                <ValidationMessage For="() => form.Name" />
+            </label>
+            <label class="form-field">
+                <span>Specjalizacja</span>
+                <InputText @bind-Value="form.SecondaryValue" placeholder="np. Joga i mobility" />
+                <ValidationMessage For="() => form.SecondaryValue" />
+            </label>
+            <div class="form-actions">
+                @if (form.Id != 0)
+                {
+                    <button type="button" class="button button-light" @onclick="ResetForm">Anuluj edycję</button>
+                }
+                <button type="submit" class="button button-primary">@(form.Id == 0 ? "Dodaj instruktora" : "Zapisz zmiany")</button>
+            </div>
+        </EditForm>
+    </section>
+</div>
+
+@code {
+    private GymSnapshot? snapshot;
+    private PersonInput form = new();
+    private string? message;
+    private bool isError;
+
+    protected override async Task OnInitializedAsync() => await RefreshAsync();
+
+    private async Task RefreshAsync() => snapshot = await Gym.GetSnapshotAsync();
+
+    private void Edit(Instructor instructor)
+    {
+        form = new PersonInput { Id = instructor.Id, Name = instructor.Name, SecondaryValue = instructor.Specialty };
+        message = null;
+    }
+
+    private void ResetForm()
+    {
+        form = new PersonInput();
+        message = null;
+    }
+
+    private async Task SaveAsync()
+    {
+        try
+        {
+            await Gym.SaveInstructorAsync(form);
+            form = new PersonInput();
+            message = "Dane instruktora zostały zapisane.";
+            isError = false;
+            await RefreshAsync();
+        }
+        catch (InvalidOperationException exception)
+        {
+            message = exception.Message;
+            isError = true;
+        }
+        catch (DbUpdateException)
+        {
+            message = "Nie udało się zapisać instruktora.";
+            isError = true;
+        }
+    }
+
+    private async Task DeleteAsync(int id)
+    {
+        if (!await JS.InvokeAsync<bool>("confirm", "Usunąć tego instruktora?"))
+        {
+            return;
+        }
+
+        try
+        {
+            await Gym.DeleteInstructorAsync(id);
+            message = "Instruktor został usunięty.";
+            isError = false;
+            await RefreshAsync();
+        }
+        catch (InvalidOperationException exception)
+        {
+            message = exception.Message;
+            isError = true;
+        }
+        catch (DbUpdateException)
+        {
+            message = "Nie udało się usunąć instruktora.";
+            isError = true;
+        }
+    }
+
+    private static string Initials(string name) => string.Join("", name.Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(2).Select(part => char.ToUpperInvariant(part[0])));
+}
